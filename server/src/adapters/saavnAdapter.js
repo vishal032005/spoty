@@ -1,4 +1,37 @@
 const BaseAdapter = require('./baseAdapter');
+const CryptoJS = require('crypto-js');
+
+const DES_KEY = CryptoJS.enc.Utf8.parse('38346591');
+
+function decryptSaavnUrl(encryptedUrl) {
+  if (!encryptedUrl) return '';
+  try {
+    const decrypted = CryptoJS.DES.decrypt(
+      { ciphertext: CryptoJS.enc.Base64.parse(encryptedUrl.trim()) },
+      DES_KEY,
+      {
+        mode: CryptoJS.mode.ECB,
+        padding: CryptoJS.pad.Pkcs7
+      }
+    );
+    const raw = decrypted.toString(CryptoJS.enc.Utf8);
+    if (!raw) return '';
+    return raw.replace(/_96\.mp4$/, '_320.mp4').replace(/_160\.mp4$/, '_320.mp4');
+  } catch {
+    return '';
+  }
+}
+
+function formatTitle(str) {
+  if (!str) return 'Unknown Title';
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&#039;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .trim();
+}
 
 class SaavnAdapter extends BaseAdapter {
   constructor() {
@@ -9,52 +42,49 @@ class SaavnAdapter extends BaseAdapter {
     const cleanQuery = query.trim();
     if (!cleanQuery) return [];
 
-    try {
-      // Fetch multiple pages to get more results (each page returns ~5 songs)
-      const pages = [1, 2, 3, 4];
-      const pageResults = await Promise.allSettled(
-        pages.map(p =>
-          fetch(`https://saavnapi-nine.vercel.app/result/?query=${encodeURIComponent(cleanQuery)}&page=${p}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0' },
-            signal: AbortSignal.timeout(6000)
-          }).then(r => r.ok ? r.json() : []).catch(() => [])
-        )
-      );
+    const limit = Math.min(parseInt(options.limit, 10) || 25, 40);
+    const page = Math.floor((parseInt(options.offset, 10) || 0) / limit) + 1;
 
-      const allSongs = [];
-      const seenIds = new Set();
-      for (const r of pageResults) {
-        if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-          for (const song of r.value) {
-            const sid = song.id || song.song;
-            if (sid && !seenIds.has(sid)) {
-              seenIds.add(sid);
-              allSongs.push(song);
-            }
-          }
-        }
+    try {
+      const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=${limit}&p=${page}&q=${encodeURIComponent(cleanQuery)}`;
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        },
+        signal: AbortSignal.timeout(6000)
+      });
+
+      if (!res.ok) {
+        throw new Error(`JioSaavn API HTTP ${res.status}`);
       }
 
-      return allSongs.map(song => {
-        const audioUrl = song.media_url || song.media_preview_url || '';
-        const title = (song.song || 'Unknown Title')
-          .replace(/&quot;/g, '"')
-          .replace(/&amp;/g, '&')
-          .replace(/&#039;/g, "'");
-        const artist = song.primary_artists || song.singers || song.music || 'Various Artists';
-        const image = song.image || '';
+      const data = await res.json();
+      const songs = data.results || [];
+      if (!Array.isArray(songs)) return [];
 
-        return this.formatItem({
+      const results = [];
+      for (const song of songs) {
+        const encryptedUrl = song.more_info?.encrypted_media_url;
+        const audioUrl = decryptSaavnUrl(encryptedUrl);
+        if (!audioUrl) continue;
+
+        const title = formatTitle(song.title);
+        const artist = formatTitle(song.subtitle || song.more_info?.music || 'Various Artists');
+        const image = (song.image || '').replace('150x150', '500x500');
+
+        results.push(this.formatItem({
           type: 'track',
           title,
           image,
           subtitle: artist,
-          id: `saavn_${song.id || Math.random().toString(36).substring(7)}`,
+          id: `saavn_${song.id}`,
           tag: 'JioSaavn (Full 320kbps)',
           previewUrl: audioUrl,
-          duration: parseInt(song.duration, 10) || 240
-        });
-      }).filter(s => Boolean(s.previewUrl));
+          duration: parseInt(song.more_info?.duration, 10) || 240
+        }));
+      }
+
+      return results;
     } catch (err) {
       console.warn('[SaavnAdapter] Search error:', err.message);
       return [];

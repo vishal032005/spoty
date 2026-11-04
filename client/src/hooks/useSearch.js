@@ -1,51 +1,41 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { API_BASE } from '../config';
+import { decryptSaavnUrl, formatSaavnTitle } from '../utils/saavnDecrypt';
 
-async function fetchSaavnDirect(q, signal) {
+async function fetchSaavnDirect(q, signal, page = 1) {
   try {
-    // Fetch multiple pages from saavnapi to get more results (each page returns ~5)
-    const pages = [1, 2, 3, 4]; // fetch 4 pages = up to 20 results
-    const pageResults = await Promise.allSettled(
-      pages.map(p =>
-        fetch(`https://saavnapi-nine.vercel.app/result/?query=${encodeURIComponent(q)}&page=${p}`, {
-          signal
-        }).then(r => r.ok ? r.json() : []).catch(() => [])
-      )
-    );
+    const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=30&p=${page}&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const songs = data.results || [];
+    if (!Array.isArray(songs)) return [];
 
-    const allSongs = [];
-    const seenIds = new Set();
-    for (const r of pageResults) {
-      if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-        for (const song of r.value) {
-          const sid = song.id || song.song;
-          if (sid && !seenIds.has(sid)) {
-            seenIds.add(sid);
-            allSongs.push(song);
-          }
-        }
-      }
-    }
+    const results = [];
+    for (const song of songs) {
+      const encryptedUrl = song.more_info?.encrypted_media_url;
+      const audioUrl = decryptSaavnUrl(encryptedUrl);
+      if (!audioUrl) continue;
 
-    return allSongs.map(song => {
-      const audioUrl = song.media_url || song.media_preview_url || '';
-      const title = (song.song || 'Unknown Title')
-        .replace(/&quot;/g, '"')
-        .replace(/&amp;/g, '&')
-        .replace(/&#039;/g, "'");
-      const artist = song.primary_artists || song.singers || song.music || 'Various Artists';
-      return {
+      const title = formatSaavnTitle(song.title);
+      const artist = formatSaavnTitle(song.subtitle || song.more_info?.music || 'Various Artists');
+      const image = (song.image || '').replace('150x150', '500x500');
+
+      results.push({
         type: 'track',
         title,
-        image: song.image || '',
+        image,
         subtitle: artist,
-        id: `saavn_${song.id || Math.random().toString(36).substring(7)}`,
+        id: `saavn_${song.id}`,
         tag: 'JioSaavn (Full 320kbps)',
         previewUrl: audioUrl,
-        duration: parseInt(song.duration, 10) || 240
-      };
-    }).filter(s => Boolean(s.previewUrl));
-  } catch {
+        duration: parseInt(song.more_info?.duration, 10) || 240
+      });
+    }
+
+    return results;
+  } catch (err) {
+    console.warn('[fetchSaavnDirect] Error:', err);
     return [];
   }
 }

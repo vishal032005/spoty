@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useRef, useEffect } from 'react';
 import { API_BASE } from '../config';
+import { decryptSaavnUrl } from '../utils/saavnDecrypt';
 
 const AudioContext = createContext(null);
 
@@ -392,20 +393,22 @@ export function AudioProvider({ children }) {
 
       if (!cleanTitle) return null;
 
-      const url = `https://saavnapi-nine.vercel.app/result/?query=${encodeURIComponent(cleanTitle)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=5&p=1&q=${encodeURIComponent(cleanTitle)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
       if (!res.ok) return null;
-      const songs = await res.json();
+      const data = await res.json();
+      const songs = data.results || [];
       if (!Array.isArray(songs) || songs.length === 0) return null;
 
-      // Find first song with working audio stream
-      const best = songs.find(s => s.media_url || s.media_preview_url);
-      if (best) {
-        return {
-          audioUrl: best.media_url || best.media_preview_url,
-          duration: parseInt(best.duration, 10) || track.duration || 240,
-          image: best.image || track.image
-        };
+      for (const s of songs) {
+        const audioUrl = decryptSaavnUrl(s.more_info?.encrypted_media_url);
+        if (audioUrl) {
+          return {
+            audioUrl,
+            duration: parseInt(s.more_info?.duration, 10) || track.duration || 240,
+            image: (s.image || track.image || '').replace('150x150', '500x500')
+          };
+        }
       }
       return null;
     } catch {
