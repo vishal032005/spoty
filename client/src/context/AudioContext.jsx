@@ -9,6 +9,8 @@ export function AudioProvider({ children }) {
   const ytPlayerReadyRef = useRef(false);
   const isYouTubeRef = useRef(false);
   const pendingVideoIdRef = useRef(null);
+  // Playback ID guard — prevents race condition when user clicks songs quickly
+  const playbackIdRef = useRef(0);
 
   const [currentTrack, setCurrentTrack] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -276,8 +278,19 @@ export function AudioProvider({ children }) {
           return;
         }
 
+        // For Saavn streams: silently retry next track, don't show error for 1 second
+        if (activeTrack && activeTrack.id?.startsWith('saavn_')) {
+          console.warn('[AudioContext] JioSaavn stream error, trying next track...');
+          handleTrackEnded();
+          return;
+        }
+
         setIsPlaying(false);
         setErrorNotice('Unable to play audio stream from this source. Trying next track...');
+        setTimeout(() => {
+          setErrorNotice(null);
+          handleTrackEnded();
+        }, 2000);
       }
     };
 
@@ -403,10 +416,24 @@ export function AudioProvider({ children }) {
   const playTrack = (track, newQueue = null) => {
     if (!track) return;
 
+    // Increment playback ID — any in-flight async from previous click is now stale
+    const thisId = ++playbackIdRef.current;
+
     userPausedRef.current = false;
     isPlayingRef.current = true;
     setCurrentTrack(track);
     setErrorNotice(null);
+
+    // Stop any currently playing audio immediately — prevents double-play
+    try {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+    } catch {}
+    // Stop YouTube player too if it was active
+    if (isYouTubeRef.current) {
+      try { ytPlayerRef.current?.stopVideo(); } catch {}
+      isYouTubeRef.current = false;
+    }
 
     // Keep background audio active in Android
     startKeepAliveAudio();
@@ -422,7 +449,7 @@ export function AudioProvider({ children }) {
       }
     }
 
-    // Smart Audio Engine: For YouTube items, match 320kbps background stream
+    // Smart Audio Engine: For YouTube items, try to find 320kbps JioSaavn stream first
     const isYT = track.id?.startsWith('yt_') || 
                  track.previewUrl?.startsWith('youtube:') || 
                  track.previewUrl?.includes('youtube.com') ||
@@ -430,6 +457,9 @@ export function AudioProvider({ children }) {
 
     if (isYT) {
       matchSmartAudioStream(track).then(matched => {
+        // Guard: if user clicked another song while we were searching, abort
+        if (playbackIdRef.current !== thisId) return;
+
         if (matched && matched.audioUrl) {
           console.log('[Smart Audio Engine] Swapped to 320kbps pure background stream:', track.title);
           isYouTubeRef.current = false;
@@ -438,25 +468,30 @@ export function AudioProvider({ children }) {
           const audio = audioRef.current;
           audio.src = matched.audioUrl;
           audio.play().then(() => {
+            if (playbackIdRef.current !== thisId) {
+              audio.pause();
+              return;
+            }
             setIsPlaying(true);
             isPlayingRef.current = true;
           }).catch(err => {
-            console.warn('[Smart Audio Engine] Play error, falling back to YouTube:', err.message);
+            if (playbackIdRef.current !== thisId) return;
+            console.warn('[Smart Audio Engine] Play error, falling back to YouTube iframe:', err.message);
             playViaYouTubeIframe(track);
           });
         } else {
-          // Play via YouTube player if no direct stream match exists
-          try { audioRef.current.pause(); } catch {}
+          // No JioSaavn match — use YouTube iframe
+          if (playbackIdRef.current !== thisId) return;
           playViaYouTubeIframe(track);
         }
       }).catch(() => {
-        try { audioRef.current.pause(); } catch {}
+        if (playbackIdRef.current !== thisId) return;
         playViaYouTubeIframe(track);
       });
       return;
     }
 
-    // Direct High-Fidelity Audio Streams (JioSaavn 320kbps, etc.) play via native HTML5 Audio
+    // Direct High-Fidelity Audio Streams (JioSaavn 320kbps) — native HTML5 Audio
     isYouTubeRef.current = false;
     let audioUrl = track.previewUrl || '';
     if (audioUrl.startsWith('/api/')) {
@@ -476,6 +511,7 @@ export function AudioProvider({ children }) {
     const audio = audioRef.current;
     audio.src = audioUrl;
     audio.play().catch(err => {
+      if (playbackIdRef.current !== thisId) return;
       console.warn('Playback error or blocked:', err.message);
       setIsPlaying(false);
     });

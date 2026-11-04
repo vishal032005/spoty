@@ -3,13 +3,31 @@ import { API_BASE } from '../config';
 
 async function fetchSaavnDirect(q, signal) {
   try {
-    const res = await fetch(`https://saavnapi-nine.vercel.app/result/?query=${encodeURIComponent(q)}`, {
-      signal
-    });
-    if (!res.ok) return [];
-    const songs = await res.json();
-    if (!Array.isArray(songs)) return [];
-    return songs.map(song => {
+    // Fetch multiple pages from saavnapi to get more results (each page returns ~5)
+    const pages = [1, 2, 3, 4]; // fetch 4 pages = up to 20 results
+    const pageResults = await Promise.allSettled(
+      pages.map(p =>
+        fetch(`https://saavnapi-nine.vercel.app/result/?query=${encodeURIComponent(q)}&page=${p}`, {
+          signal
+        }).then(r => r.ok ? r.json() : []).catch(() => [])
+      )
+    );
+
+    const allSongs = [];
+    const seenIds = new Set();
+    for (const r of pageResults) {
+      if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+        for (const song of r.value) {
+          const sid = song.id || song.song;
+          if (sid && !seenIds.has(sid)) {
+            seenIds.add(sid);
+            allSongs.push(song);
+          }
+        }
+      }
+    }
+
+    return allSongs.map(song => {
       const audioUrl = song.media_url || song.media_preview_url || '';
       const title = (song.song || 'Unknown Title')
         .replace(/&quot;/g, '"')

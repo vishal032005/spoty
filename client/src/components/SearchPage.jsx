@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, Heart, Clock, Sparkles, Filter, Music, Disc, Mic, ListPlus } from 'lucide-react';
+import { Play, Pause, Heart, Clock, Sparkles, Filter, Music, Disc, Mic, ListPlus, Download, CheckCircle } from 'lucide-react';
 import { useAudio } from '../context/AudioContext';
 import { API_BASE } from '../config';
+import { downloadTrack, getDownloadedTracks } from './DownloadedSongsPage';
 
 export default function SearchPage({
   query,
@@ -21,6 +22,28 @@ export default function SearchPage({
   const { currentTrack, isPlaying, playTrack, togglePlayPause, likedTrackIds, toggleLike } = useAudio();
   const [categories, setCategories] = useState([]);
   const observerRef = useRef(null);
+  const [downloadingIds, setDownloadingIds] = useState({});
+  const [downloadedIds, setDownloadedIds] = useState(() => new Set(getDownloadedTracks().map(t => t.id)));
+
+  const handleDownload = async (e, track) => {
+    e.stopPropagation();
+    if (!track.previewUrl || track.previewUrl.startsWith('youtube:') || track.previewUrl.startsWith('/api/')) return;
+    setDownloadingIds(prev => ({ ...prev, [track.id]: 0 }));
+    await downloadTrack(
+      track,
+      (pct) => setDownloadingIds(prev => ({ ...prev, [track.id]: pct })),
+      () => {
+        setDownloadingIds(prev => { const n = { ...prev }; delete n[track.id]; return n; });
+        setDownloadedIds(prev => new Set([...prev, track.id]));
+      },
+      (err) => {
+        console.warn(err);
+        setDownloadingIds(prev => { const n = { ...prev }; delete n[track.id]; return n; });
+      }
+    );
+  };
+
+  const isDownloadable = (track) => track?.previewUrl && !track.previewUrl.startsWith('youtube:') && !track.previewUrl.startsWith('/api/');
 
   // Fetch categories for the default Browse All view
   useEffect(() => {
@@ -268,6 +291,21 @@ export default function SearchPage({
                           >
                             <Heart size={16} fill={isLiked ? '#1ed760' : 'none'} color={isLiked ? '#1ed760' : 'currentColor'} />
                           </button>
+
+                          {isDownloadable(track) && (
+                            <button
+                              className="row-add-pl-btn"
+                              onClick={(e) => handleDownload(e, track)}
+                              title={downloadedIds.has(track.id) ? 'Already downloaded' : downloadingIds[track.id] !== undefined ? `${downloadingIds[track.id]}%` : 'Download for offline'}
+                              style={{ color: downloadedIds.has(track.id) ? '#1ed760' : downloadingIds[track.id] !== undefined ? '#f39c12' : undefined }}
+                            >
+                              {downloadedIds.has(track.id)
+                                ? <CheckCircle size={16} />
+                                : downloadingIds[track.id] !== undefined
+                                  ? <span style={{ fontSize: 10, fontWeight: 700 }}>{downloadingIds[track.id]}%</span>
+                                  : <Download size={16} />}
+                            </button>
+                          )}
 
                           {onOpenAddToPlaylist && (
                             <button

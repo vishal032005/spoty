@@ -12,6 +12,7 @@ import PlayerBar from './components/PlayerBar';
 import QueueDrawer from './components/QueueDrawer';
 import LyricsPanel from './components/LyricsPanel';
 import AttributionModal from './components/AttributionModal';
+import DownloadedSongsPage from './components/DownloadedSongsPage';
 import { useSearch } from './hooks/useSearch';
 import { useAudio } from './context/AudioContext';
 
@@ -248,6 +249,10 @@ function SpotyMain() {
 
           {currentView === 'liked' && (
             <LikedSongsPage likedTracks={likedTracks} />
+          )}
+
+          {currentView === 'downloads' && (
+            <DownloadedSongsPage />
           )}
 
           {currentView === 'playlists' && (

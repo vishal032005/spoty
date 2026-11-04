@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Library, Music, ShieldCheck, Heart, Sparkles, Radio, Plus, ListMusic, RotateCcw } from 'lucide-react';
+import { Home, Search, Library, Music, ShieldCheck, Heart, Sparkles, Radio, Plus, ListMusic, RotateCcw, Download } from 'lucide-react';
 
 export default function Sidebar({
   currentView,
@@ -17,6 +17,7 @@ export default function Sidebar({
     { id: 'home', label: 'Home', icon: Home },
     { id: 'search', label: 'Search', icon: Search },
     { id: 'playlists', label: 'All Playlists', icon: ListMusic },
+    { id: 'downloads', label: 'Downloads', icon: Download },
     { id: 'browse', label: 'Browse Genres', icon: Sparkles },
     { id: 'archive', label: 'Archive Audio', icon: Radio },
   ];
@@ -186,6 +187,13 @@ export default function Sidebar({
             {likedCount > 0 && <span className="mobile-badge">{likedCount}</span>}
           </div>
           <span>Liked</span>
+        </button>
+        <button
+          className={`mobile-nav-btn ${currentView === 'downloads' ? 'active' : ''}`}
+          onClick={() => setCurrentView('downloads')}
+        >
+          <Download size={20} />
+          <span>Downloads</span>
         </button>
       </nav>
     </>
