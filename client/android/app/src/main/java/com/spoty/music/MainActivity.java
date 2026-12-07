@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NativeAudioPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Request POST_NOTIFICATIONS permission on Android 13+ for lock screen controls
@@ -23,18 +24,6 @@ public class MainActivity extends BridgeActivity {
             if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 101);
             }
-        }
-
-        // Launch Foreground Media Service to guarantee background CPU & network access
-        try {
-            Intent serviceIntent = new Intent(this, BackgroundAudioService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
         }
 
         try {

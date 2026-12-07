@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Play,
   Pause,
@@ -14,11 +14,25 @@ import {
   ListMusic,
   Info,
   Mic2,
-  ListPlus
+  ListPlus,
+  Sliders,
+  Download,
+  CheckCircle
 } from 'lucide-react';
 import { useAudio } from '../context/AudioContext';
+import WaveformScrubber from './WaveformScrubber';
+import { downloadTrack, getDownloadedTracks } from './DownloadedSongsPage';
 
-export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttribution, onToggleLyrics, isLyricsOpen, onOpenAddToPlaylist }) {
+export default function PlayerBar({
+  onToggleQueue,
+  isQueueOpen,
+  onOpenAttribution,
+  onToggleLyrics,
+  isLyricsOpen,
+  onOpenAddToPlaylist,
+  onOpenEqualizer,
+  onOpenNowPlaying
+}) {
   const {
     currentTrack,
     isPlaying,
@@ -30,6 +44,7 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
     repeatMode,
     likedTrackIds,
     errorNotice,
+    eqSettings,
     togglePlayPause,
     nextTrack,
     prevTrack,
@@ -42,6 +57,16 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
     clearError
   } = useAudio();
 
+  const [downloadProgress, setDownloadProgress] = useState(undefined);
+  const [downloadedIds, setDownloadedIds] = useState(() => new Set(getDownloadedTracks().map(t => t.id)));
+
+  useEffect(() => {
+    const syncDownloads = () => setDownloadedIds(new Set(getDownloadedTracks().map(t => t.id)));
+    syncDownloads();
+    const timer = setInterval(syncDownloads, 3000);
+    return () => clearInterval(timer);
+  }, [currentTrack?.id]);
+
   const formatTime = (time) => {
     if (!time || isNaN(time)) return '0:00';
     const mins = Math.floor(time / 60);
@@ -51,8 +76,24 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
 
   const progressPercent = duration ? (currentTime / duration) * 100 : 0;
   const isLiked = currentTrack && likedTrackIds.includes(currentTrack.id);
+  const isDownloaded = currentTrack && downloadedIds.has(currentTrack.id);
+  const canDownload = currentTrack?.previewUrl && !currentTrack.previewUrl.startsWith('youtube:') && !currentTrack.previewUrl.startsWith('/api/');
 
-  // Volume icon logic
+  const handleDownloadCurrent = async (e) => {
+    e?.stopPropagation();
+    if (!currentTrack || !canDownload || downloadProgress !== undefined) return;
+    setDownloadProgress(0);
+    await downloadTrack(
+      currentTrack,
+      (pct) => setDownloadProgress(pct),
+      () => {
+        setDownloadProgress(undefined);
+        setDownloadedIds(prev => new Set([...prev, currentTrack.id]));
+      },
+      () => setDownloadProgress(undefined)
+    );
+  };
+
   const renderVolumeIcon = () => {
     if (isMuted || volume === 0) return <VolumeX size={18} />;
     if (volume < 0.5) return <Volume1 size={18} />;
@@ -61,7 +102,6 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
 
   return (
     <footer className="spoty-player-bar">
-      {/* Top progress bar for mobile mini-player */}
       <div className="mobile-player-progress-bar">
         <div
           className="mobile-player-progress-fill"
@@ -69,7 +109,6 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
         ></div>
       </div>
 
-      {/* Error notification bar if stream error occurs */}
       {errorNotice && (
         <div className="player-error-banner">
           <span>{errorNotice}</span>
@@ -77,8 +116,12 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
         </div>
       )}
 
-      {/* Left: Track Information */}
-      <div className="player-left">
+      {/* Left: Track Information (tapping opens Now Playing sheet on mobile) */}
+      <div
+        className="player-left"
+        onClick={() => { if (currentTrack && onOpenNowPlaying) onOpenNowPlaying(); }}
+        style={{ cursor: currentTrack ? 'pointer' : 'default' }}
+      >
         {currentTrack ? (
           <>
             <img src={currentTrack.image} alt={currentTrack.title} className="player-artwork" />
@@ -93,15 +136,31 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
             </div>
             <button
               className={`player-like-btn ${isLiked ? 'liked' : ''}`}
-              onClick={() => toggleLike(currentTrack.id, currentTrack)}
+              onClick={(e) => { e.stopPropagation(); toggleLike(currentTrack.id, currentTrack); }}
               title={isLiked ? 'Remove from Your Library' : 'Save to Your Library'}
             >
               <Heart size={18} fill={isLiked ? '#1ed760' : 'none'} color={isLiked ? '#1ed760' : 'currentColor'} />
             </button>
+            {canDownload && (
+              <button
+                className="player-like-btn"
+                onClick={handleDownloadCurrent}
+                title={isDownloaded ? 'Saved Offline' : 'Download Offline'}
+                style={{ color: isDownloaded ? '#1ed760' : downloadProgress !== undefined ? '#f39c12' : undefined }}
+              >
+                {isDownloaded ? (
+                  <CheckCircle size={17} />
+                ) : downloadProgress !== undefined ? (
+                  <span style={{ fontSize: 10, fontWeight: 700 }}>{downloadProgress}%</span>
+                ) : (
+                  <Download size={17} />
+                )}
+              </button>
+            )}
             {onOpenAddToPlaylist && (
               <button
                 className="player-like-btn"
-                onClick={() => onOpenAddToPlaylist(currentTrack)}
+                onClick={(e) => { e.stopPropagation(); onOpenAddToPlaylist(currentTrack); }}
                 title="Add to Playlist"
               >
                 <ListPlus size={18} />
@@ -115,9 +174,8 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
         )}
       </div>
 
-      {/* Center: Playback Controls & Scrubber */}
+      {/* Center: Playback Controls & SoundCloud-Style Waveform Scrubber */}
       <div className="player-center">
-        {/* Buttons Row */}
         <div className="playback-controls">
           <button
             className={`control-btn ${isShuffle ? 'active-control' : ''}`}
@@ -152,31 +210,30 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
           </button>
         </div>
 
-        {/* Progress Bar / Scrubber Timeline */}
         <div className="scrubber-row">
           <span className="scrubber-time">{formatTime(currentTime)}</span>
-          <div className="scrubber-bar-container">
-            <input
-              type="range"
-              min="0"
-              max={duration || 30}
-              step="0.1"
-              value={currentTime}
-              onChange={(e) => seek(parseFloat(e.target.value))}
-              className="scrubber-input"
-              aria-label="Seek time"
-            />
-            <div
-              className="scrubber-fill"
-              style={{ width: `${Math.min(progressPercent, 100)}%` }}
-            ></div>
-          </div>
+          <WaveformScrubber
+            trackId={currentTrack?.id}
+            currentTime={currentTime}
+            duration={duration || 30}
+            onSeek={seek}
+          />
           <span className="scrubber-time">{formatTime(duration || 30)}</span>
         </div>
       </div>
 
-      {/* Right: Queue, Lyrics & Volume Controls */}
+      {/* Right: Equalizer, Queue, Lyrics & Volume Controls */}
       <div className="player-right">
+        {onOpenEqualizer && (
+          <button
+            className={`player-extra-btn ${eqSettings?.enabled ? 'active-control' : ''}`}
+            onClick={onOpenEqualizer}
+            title="Audio Equalizer"
+          >
+            <Sliders size={18} />
+          </button>
+        )}
+
         <button
           className={`player-extra-btn ${isQueueOpen ? 'active-control' : ''}`}
           onClick={onToggleQueue}
@@ -194,7 +251,7 @@ export default function PlayerBar({ onToggleQueue, isQueueOpen, onOpenAttributio
         </button>
 
         <button
-          className="player-extra-btn"
+          className="player-extra-btn player-info-desktop-btn"
           onClick={onOpenAttribution}
           title="Public API Attribution Notice"
         >

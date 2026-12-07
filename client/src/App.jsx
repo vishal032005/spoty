@@ -12,7 +12,9 @@ import PlayerBar from './components/PlayerBar';
 import QueueDrawer from './components/QueueDrawer';
 import LyricsPanel from './components/LyricsPanel';
 import AttributionModal from './components/AttributionModal';
-import DownloadedSongsPage from './components/DownloadedSongsPage';
+import DownloadedSongsPage, { downloadTrack, getDownloadedTracks } from './components/DownloadedSongsPage';
+import EqualizerModal from './components/EqualizerModal';
+import NowPlayingModal from './components/NowPlayingModal';
 import { useSearch } from './hooks/useSearch';
 import { useAudio } from './context/AudioContext';
 
@@ -86,10 +88,28 @@ function SpotyMain() {
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [isAttributionOpen, setIsAttributionOpen] = useState(false);
+  const [isEqualizerOpen, setIsEqualizerOpen] = useState(false);
+  const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [addToPlaylistTrack, setAddToPlaylistTrack] = useState(null);
+  const [npDownloadPct, setNpDownloadPct] = useState(undefined);
+  const [npDownloadedIds, setNpDownloadedIds] = useState(() => new Set(getDownloadedTracks().map(t => t.id)));
 
   const searchState = useSearch();
-  const { likedTrackIds } = useAudio();
+  const { likedTrackIds, currentTrack } = useAudio();
+
+  const handleNpDownload = async () => {
+    if (!currentTrack || npDownloadPct !== undefined) return;
+    setNpDownloadPct(0);
+    await downloadTrack(
+      currentTrack,
+      (pct) => setNpDownloadPct(pct),
+      () => {
+        setNpDownloadPct(undefined);
+        setNpDownloadedIds(prev => new Set([...prev, currentTrack.id]));
+      },
+      () => setNpDownloadPct(undefined)
+    );
+  };
 
   // Playlists State & Persistence (ensuring default playlists load if saved is empty)
   const [playlists, setPlaylists] = useState(() => {
@@ -313,6 +333,25 @@ function SpotyMain() {
         onToggleLyrics={() => setIsLyricsOpen(prev => !prev)}
         isLyricsOpen={isLyricsOpen}
         onOpenAddToPlaylist={(track) => setAddToPlaylistTrack(track)}
+        onOpenEqualizer={() => setIsEqualizerOpen(true)}
+        onOpenNowPlaying={() => setIsNowPlayingOpen(true)}
+      />
+
+      <NowPlayingModal
+        isOpen={isNowPlayingOpen}
+        onClose={() => setIsNowPlayingOpen(false)}
+        onToggleLyrics={() => setIsLyricsOpen(true)}
+        onToggleQueue={() => setIsQueueOpen(true)}
+        onOpenEqualizer={() => setIsEqualizerOpen(true)}
+        onOpenAddToPlaylist={(track) => setAddToPlaylistTrack(track)}
+        isDownloaded={currentTrack ? npDownloadedIds.has(currentTrack.id) : false}
+        downloadProgress={npDownloadPct}
+        onDownload={handleNpDownload}
+      />
+
+      <EqualizerModal
+        isOpen={isEqualizerOpen}
+        onClose={() => setIsEqualizerOpen(false)}
       />
 
       <AttributionModal

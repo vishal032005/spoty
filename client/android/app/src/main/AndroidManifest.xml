@@ -35,7 +35,18 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
-        <!-- Media Playback Foreground Service for Lock Screen & Background Streaming -->
+        <!-- Native Media3 ExoPlayer Foreground Service for Lock Screen, Background & Auto -->
+        <service
+            android:name=".NativeAudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <!-- Legacy Media Playback Foreground Service declaration kept non-exported -->
         <service
             android:name=".BackgroundAudioService"
             android:foregroundServiceType="mediaPlayback"

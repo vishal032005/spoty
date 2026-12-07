@@ -32,3 +32,4 @@ export function formatSaavnTitle(str) {
     .replace(/&gt;/g, '>')
     .trim();
 }
+
