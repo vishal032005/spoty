@@ -3,6 +3,8 @@ import { Download, Play, Pause, Trash2, HardDrive, WifiOff } from 'lucide-react'
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { useAudio } from '../context/AudioContext';
+import { API_BASE } from '../config';
+import { matchSmartAudioStream } from '../utils/saavnDecrypt';
 
 const DOWNLOADS_KEY = 'spoty_downloaded_tracks';
 const WEB_CACHE_NAME = 'spoty-offline-audio-v1';
@@ -46,16 +48,38 @@ export async function resolveOfflinePlaybackUrl(track) {
 }
 
 export async function downloadTrack(track, onProgress, onDone, onError) {
-  if (!track?.previewUrl || track.previewUrl.startsWith('youtube:') || track.previewUrl.startsWith('/api/')) {
-    onError?.('This track cannot be downloaded (stream-only source).');
+  if (!track) {
+    onError?.('Invalid track.');
     return;
+  }
+
+  let downloadUrl = track.previewUrl || '';
+  const isYT = track.id?.startsWith('yt_') ||
+               downloadUrl.startsWith('youtube:') ||
+               downloadUrl.startsWith('/api/stream/youtube') ||
+               downloadUrl.includes('youtube.com');
+
+  if (isYT || !downloadUrl || downloadUrl.startsWith('youtube:') || downloadUrl.startsWith('/api/')) {
+    onProgress?.(5);
+    const matched = await matchSmartAudioStream(track);
+    if (matched?.audioUrl) {
+      downloadUrl = matched.audioUrl;
+    } else if (downloadUrl.startsWith('/api/')) {
+      downloadUrl = `${API_BASE}${downloadUrl}`;
+    } else if (downloadUrl.startsWith('youtube:')) {
+      const vid = downloadUrl.replace('youtube:', '');
+      downloadUrl = `${API_BASE}/api/stream/youtube?id=${encodeURIComponent(vid)}`;
+    } else {
+      onError?.('Audio stream unavailable for this video. Search song name directly for 320kbps download.');
+      return;
+    }
   }
 
   const safeId = (track.id || `trk_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
   const relativePath = `offline_tracks/${safeId}.mp4`;
 
   try {
-    onProgress?.(0);
+    onProgress?.(10);
 
     if (Capacitor.isNativePlatform()) {
       try {
@@ -65,14 +89,14 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
       let listenerHandle = null;
       try {
         listenerHandle = await Filesystem.addListener('progress', (prog) => {
-          if (prog.url === track.previewUrl && prog.contentLength > 0) {
+          if (prog.url === downloadUrl && prog.contentLength > 0) {
             const pct = Math.min(99, Math.round((prog.bytes / prog.contentLength) * 100));
             onProgress?.(pct);
           }
         });
 
         await Filesystem.downloadFile({
-          url: track.previewUrl,
+          url: downloadUrl,
           path: relativePath,
           directory: Directory.Data,
           progress: true,
@@ -85,15 +109,20 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
       const uriRes = await Filesystem.getUri({ path: relativePath, directory: Directory.Data });
       const statRes = await Filesystem.stat({ path: relativePath, directory: Directory.Data }).catch(() => ({ size: 0 }));
 
+      if (!statRes.size || statRes.size < 1024) {
+        try { await Filesystem.deleteFile({ path: relativePath, directory: Directory.Data }); } catch {}
+        throw new Error('Downloaded file was empty or blocked by server');
+      }
+
       const existing = getDownloadedTracks().filter(t => t.id !== track.id);
       const toSave = {
         id: track.id,
         title: track.title,
         subtitle: track.subtitle,
         image: track.image,
-        tag: track.tag,
+        tag: isYT ? 'Offline 320kbps (Smart Match)' : track.tag,
         duration: track.duration,
-        previewUrl: track.previewUrl,
+        previewUrl: downloadUrl,
         localPath: relativePath,
         localUri: uriRes.uri,
         fileSize: statRes.size || 0,
@@ -107,7 +136,7 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
       return;
     }
 
-    const response = await fetch(track.previewUrl);
+    const response = await fetch(downloadUrl);
     if (!response.ok) throw new Error('Failed to fetch audio');
 
     const contentLength = response.headers.get('content-length');
@@ -127,11 +156,12 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
     }
 
     const blob = new Blob(chunks, { type: 'audio/mp4' });
+    if (blob.size < 1024) throw new Error('Empty audio stream');
 
     if ('caches' in window) {
       try {
         const cache = await caches.open(WEB_CACHE_NAME);
-        await cache.put(track.previewUrl, new Response(blob, { headers: { 'Content-Type': 'audio/mp4' } }));
+        await cache.put(downloadUrl, new Response(blob, { headers: { 'Content-Type': 'audio/mp4' } }));
       } catch {}
     }
 
@@ -151,9 +181,9 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
       title: track.title,
       subtitle: track.subtitle,
       image: track.image,
-      tag: track.tag,
+      tag: isYT ? 'Offline 320kbps (Smart Match)' : track.tag,
       duration: track.duration,
-      previewUrl: track.previewUrl,
+      previewUrl: downloadUrl,
       fileSize: blob.size,
       offlineReady: true,
       downloadedAt: Date.now()
@@ -164,7 +194,7 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
     onDone?.();
   } catch (err) {
     console.error('[Download] Error:', err);
-    onError?.('Download failed. Check your connection and try again.');
+    onError?.('Download failed for this track. Try playing or searching song title.');
   }
 }
 

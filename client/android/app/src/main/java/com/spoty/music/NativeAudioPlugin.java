@@ -48,7 +48,9 @@ public class NativeAudioPlugin extends Plugin implements NativeAudioService.Even
                 controllerFuture.addListener(() -> {
                     try {
                         mediaController = controllerFuture.get();
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        controllerFuture = null;
+                    }
                     if (onReady != null) onReady.run();
                 }, ContextCompat.getMainExecutor(getContext()));
             } else {

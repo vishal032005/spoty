@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { API_BASE } from '../config';
-import { decryptSaavnUrl } from '../utils/saavnDecrypt';
+import { matchSmartAudioStream as matchSmartStreamDirect } from '../utils/saavnDecrypt';
 import { NativeAudio, isNativeAndroid } from '../utils/nativeAudio';
 import { resolveOfflinePlaybackUrl } from '../components/DownloadedSongsPage';
 
@@ -157,7 +157,7 @@ export function AudioProvider({ children }) {
     } catch {}
   };
 
-  // Smart Audio Engine: Match YouTube track title/artist with 320kbps JioSaavn background stream
+  // Smart Audio Engine: Match YouTube track title/artist with 320kbps JioSaavn background stream (CORS-free on Android)
   const matchSmartAudioStream = async (track) => {
     if (!track) return null;
     if (preloadedStreamsRef.current.has(track.id)) {
@@ -165,39 +165,14 @@ export function AudioProvider({ children }) {
     }
 
     try {
-      const cleanTitle = (track.title || '')
-        .replace(/^(full\s+)?(video|song|audio|lyric(al)?\s+video)\s*[:|-]\s*/i, '')
-        .replace(/\s*[\(\[](official|video|audio|lyric|lyrics|full\s+song|hd|4k|remix|from|teaser|trailer|song).*?[\)\]]/gi, '')
-        .replace(/\|\s*.*$/g, '')
-        .replace(/-\s*.*$/g, '')
-        .replace(/[^\w\s\u0900-\u097F]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      if (!cleanTitle) return null;
-
-      const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=5&p=1&q=${encodeURIComponent(cleanTitle)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
-      if (!res.ok) return null;
-      const data = await res.json();
-      const songs = data.results || [];
-      if (!Array.isArray(songs) || songs.length === 0) return null;
-
-      for (const s of songs) {
-        const audioUrl = decryptSaavnUrl(s.more_info?.encrypted_media_url);
-        if (audioUrl) {
-          const matched = {
-            audioUrl,
-            duration: parseInt(s.more_info?.duration, 10) || track.duration || 240,
-            image: (s.image || track.image || '').replace('150x150', '500x500')
-          };
-          if (preloadedStreamsRef.current.size > 25) {
-            const firstKey = preloadedStreamsRef.current.keys().next().value;
-            preloadedStreamsRef.current.delete(firstKey);
-          }
-          preloadedStreamsRef.current.set(track.id, matched);
-          return matched;
+      const matched = await matchSmartStreamDirect(track);
+      if (matched && matched.audioUrl) {
+        if (preloadedStreamsRef.current.size > 25) {
+          const firstKey = preloadedStreamsRef.current.keys().next().value;
+          preloadedStreamsRef.current.delete(firstKey);
         }
+        preloadedStreamsRef.current.set(track.id, matched);
+        return matched;
       }
       return null;
     } catch {

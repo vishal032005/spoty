@@ -51,7 +51,7 @@ export default function NowPlayingModal({
   if (!isOpen || !currentTrack) return null;
 
   const isLiked = likedTrackIds.includes(currentTrack.id);
-  const canDownload = currentTrack.previewUrl && !currentTrack.previewUrl.startsWith('youtube:') && !currentTrack.previewUrl.startsWith('/api/');
+  const canDownload = Boolean(currentTrack?.id);
 
   const formatTime = (time) => {
     if (!time || isNaN(time)) return '0:00';
@@ -62,6 +62,10 @@ export default function NowPlayingModal({
 
   return (
     <div className="now-playing-overlay">
+      <div
+        className="now-playing-bg-blur"
+        style={{ backgroundImage: currentTrack.image ? `url(${currentTrack.image})` : 'none' }}
+      />
       <div className="now-playing-header">
         <button className="np-icon-btn" onClick={onClose} title="Collapse">
           <ChevronDown size={26} />

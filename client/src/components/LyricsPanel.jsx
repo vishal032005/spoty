@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Music } from 'lucide-react';
 import { useAudio } from '../context/AudioContext';
 import { API_BASE } from '../config';
+import { nativeFetchJson } from '../utils/nativeHttp';
 
 function cleanTrackMeta(title, artist) {
   const cleanTitle = (title || '')
@@ -16,34 +17,26 @@ function cleanTrackMeta(title, artist) {
 async function fetchLrclibDirect(title, artist, duration) {
   const { cleanTitle, primaryArtist } = cleanTrackMeta(title, artist);
 
-  // 1. Exact get on cleaned title + primary artist
   try {
-    const res = await fetch(
+    const data = await nativeFetchJson(
       `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}&duration=${Math.round(duration || 0)}`,
-      { signal: AbortSignal.timeout(4000) }
+      { timeoutMs: 4500 }
     );
-    if (res.ok) {
-      const data = await res.json();
-      if (data.syncedLyrics || data.plainLyrics) {
-        return { plain: data.plainLyrics || null, synced: data.syncedLyrics || null };
-      }
+    if (data?.syncedLyrics || data?.plainLyrics) {
+      return { plain: data.plainLyrics || null, synced: data.syncedLyrics || null };
     }
   } catch {}
 
-  // 2. Fuzzy search fallback on lrclib.net/api/search
   try {
     const q = `${cleanTitle} ${primaryArtist}`.trim();
-    const res = await fetch(
+    const list = await nativeFetchJson(
       `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
-      { signal: AbortSignal.timeout(4500) }
+      { timeoutMs: 5000 }
     );
-    if (res.ok) {
-      const list = await res.json();
-      if (Array.isArray(list) && list.length > 0) {
-        const best = list.find(item => item.syncedLyrics) || list.find(item => item.plainLyrics);
-        if (best) {
-          return { plain: best.plainLyrics || null, synced: best.syncedLyrics || null };
-        }
+    if (Array.isArray(list) && list.length > 0) {
+      const best = list.find(item => item.syncedLyrics) || list.find(item => item.plainLyrics);
+      if (best) {
+        return { plain: best.plainLyrics || null, synced: best.syncedLyrics || null };
       }
     }
   } catch {}

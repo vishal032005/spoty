@@ -1,44 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { API_BASE } from '../config';
-import { decryptSaavnUrl, formatSaavnTitle } from '../utils/saavnDecrypt';
-
-async function fetchSaavnDirect(q, signal, page = 1) {
-  try {
-    const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=30&p=${page}&q=${encodeURIComponent(q)}`;
-    const res = await fetch(url, { signal });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const songs = data.results || [];
-    if (!Array.isArray(songs)) return [];
-
-    const results = [];
-    for (const song of songs) {
-      const encryptedUrl = song.more_info?.encrypted_media_url;
-      const audioUrl = decryptSaavnUrl(encryptedUrl);
-      if (!audioUrl) continue;
-
-      const title = formatSaavnTitle(song.title);
-      const artist = formatSaavnTitle(song.subtitle || song.more_info?.music || 'Various Artists');
-      const image = (song.image || '').replace('150x150', '500x500');
-
-      results.push({
-        type: 'track',
-        title,
-        image,
-        subtitle: artist,
-        id: `saavn_${song.id}`,
-        tag: 'JioSaavn (Full 320kbps)',
-        previewUrl: audioUrl,
-        duration: parseInt(song.more_info?.duration, 10) || 240
-      });
-    }
-
-    return results;
-  } catch (err) {
-    console.warn('[fetchSaavnDirect] Error:', err);
-    return [];
-  }
-}
+import { searchJioSaavnDirect, searchYouTubeDirect } from '../utils/saavnDecrypt';
 
 export function useSearch() {
   const [query, setQuery] = useState('');
@@ -48,31 +10,29 @@ export function useSearch() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [error, setError] = useState(null);
-  const [source, setSource] = useState('all'); // 'all' (YouTube + Saavn full tracks) | 'piped' | 'saavn'
+  const [source, setSource] = useState('all'); // 'all' | 'piped' | 'saavn' | 'archive'
   const [filterType, setFilterType] = useState('all'); // 'all' | 'track' | 'artist' | 'album'
   const [recentSearches, setRecentSearches] = useState(() => {
     try {
       const saved = localStorage.getItem('spoty_recent_searches');
-      return saved ? JSON.parse(saved) : ['Coldplay', 'Queen', 'Lofi Beats', 'Taylor Swift'];
+      return saved ? JSON.parse(saved) : ['Arijit Singh', 'Atif Aslam', 'Lofi Beats', 'Coldplay'];
     } catch {
-      return ['Coldplay', 'Queen', 'Lofi Beats'];
+      return ['Arijit Singh', 'Atif Aslam', 'Lofi Beats'];
     }
   });
 
   const abortControllerRef = useRef(null);
   const offsetRef = useRef(0);
-  const LIMIT = 20;
+  const saavnPageRef = useRef(1);
+  const LIMIT = 25;
 
-  // Handle Debounce
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(query.trim());
     }, 280);
-
     return () => clearTimeout(timer);
   }, [query]);
 
-  // Persist recent searches
   const addRecentSearch = useCallback((term) => {
     const trimmed = term.trim();
     if (!trimmed) return;
@@ -81,9 +41,7 @@ export function useSearch() {
       const updated = [trimmed, ...filtered].slice(0, 10);
       try {
         localStorage.setItem('spoty_recent_searches', JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      } catch {}
       return updated;
     });
   }, []);
@@ -93,9 +51,7 @@ export function useSearch() {
       const updated = prev.filter(s => s !== term);
       try {
         localStorage.setItem('spoty_recent_searches', JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      } catch {}
       return updated;
     });
   }, []);
@@ -105,17 +61,16 @@ export function useSearch() {
     localStorage.removeItem('spoty_recent_searches');
   }, []);
 
-  // Fetch search results with AbortController
   useEffect(() => {
     if (!debouncedQuery) {
       setResults([]);
       setIsLoading(false);
       setHasMore(false);
       offsetRef.current = 0;
+      saavnPageRef.current = 1;
       return;
     }
 
-    // Cancel any in-flight request
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
@@ -126,6 +81,7 @@ export function useSearch() {
     setIsLoading(true);
     setError(null);
     offsetRef.current = 0;
+    saavnPageRef.current = 1;
 
     const url = `${API_BASE}/api/search?q=${encodeURIComponent(debouncedQuery)}&source=${source}&type=${filterType}&limit=${LIMIT}&offset=0`;
 
@@ -135,20 +91,23 @@ export function useSearch() {
       .catch(() => []);
 
     const saavnPromise = (source === 'all' || source === 'saavn')
-      ? fetchSaavnDirect(debouncedQuery, controller.signal)
+      ? searchJioSaavnDirect(debouncedQuery, 1, LIMIT, controller.signal)
       : Promise.resolve([]);
 
-    Promise.all([saavnPromise, backendPromise])
-      .then(([saavnResults, backendResults]) => {
-        // Strip out any iTunes (30s Preview) from backend results
-        const cleanBackend = backendResults.filter(r => !r.tag?.toLowerCase().includes('itunes'));
+    const ytPromise = (source === 'all' || source === 'piped')
+      ? searchYouTubeDirect(debouncedQuery, 15, controller.signal)
+      : Promise.resolve([]);
 
-        // Combine: Saavn 320kbps full streams first, then YouTube tracks
+    Promise.all([saavnPromise, ytPromise, backendPromise])
+      .then(([saavnResults, ytDirectResults, backendResults]) => {
+        if (controller.signal.aborted) return;
+
+        const cleanBackend = backendResults.filter(r => !r.tag?.toLowerCase().includes('itunes'));
         const combined = [];
         const seenIds = new Set();
 
         const addUnique = (item) => {
-          const normTitle = (item.title || '').toLowerCase().trim();
+          const normTitle = (item.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
           if (!seenIds.has(item.id) && !seenIds.has(normTitle)) {
             seenIds.add(item.id);
             seenIds.add(normTitle);
@@ -157,10 +116,11 @@ export function useSearch() {
         };
 
         saavnResults.forEach(addUnique);
+        ytDirectResults.forEach(addUnique);
         cleanBackend.forEach(addUnique);
 
         setResults(combined);
-        setHasMore(combined.length >= LIMIT);
+        setHasMore(saavnResults.length >= 10 || cleanBackend.length >= 10);
         setIsLoading(false);
         addRecentSearch(debouncedQuery);
       })
@@ -176,20 +136,29 @@ export function useSearch() {
     };
   }, [debouncedQuery, source, filterType, addRecentSearch]);
 
-  // Load more items for infinite scroll
   const loadMore = useCallback(() => {
     if (isLoadingMore || !hasMore || !debouncedQuery) return;
 
     const nextOffset = offsetRef.current + LIMIT;
     offsetRef.current = nextOffset;
+    const nextPage = saavnPageRef.current + 1;
+    saavnPageRef.current = nextPage;
     setIsLoadingMore(true);
 
     const url = `${API_BASE}/api/search?q=${encodeURIComponent(debouncedQuery)}&source=${source}&type=${filterType}&limit=${LIMIT}&offset=${nextOffset}`;
 
-    fetch(url)
-      .then(res => res.json())
-      .then(data => {
-        const newItems = data.results || [];
+    const backendMore = fetch(url)
+      .then(res => res.ok ? res.json() : { results: [] })
+      .then(data => (data.results || []).filter(r => !r.tag?.toLowerCase().includes('itunes')))
+      .catch(() => []);
+
+    const saavnMore = (source === 'all' || source === 'saavn')
+      ? searchJioSaavnDirect(debouncedQuery, nextPage, LIMIT)
+      : Promise.resolve([]);
+
+    Promise.all([saavnMore, backendMore])
+      .then(([saavnItems, backendItems]) => {
+        const newItems = [...saavnItems, ...backendItems];
         if (newItems.length === 0) {
           setHasMore(false);
         } else {
@@ -198,12 +167,11 @@ export function useSearch() {
             const uniqueNew = newItems.filter(item => !existingIds.has(item.id));
             return [...prev, ...uniqueNew];
           });
-          setHasMore(newItems.length >= LIMIT);
+          setHasMore(saavnItems.length >= 10 || backendItems.length >= 10);
         }
         setIsLoadingMore(false);
       })
-      .catch(err => {
-        console.error('Load more failed:', err);
+      .catch(() => {
         setIsLoadingMore(false);
       });
   }, [isLoadingMore, hasMore, debouncedQuery, source, filterType]);

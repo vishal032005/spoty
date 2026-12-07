@@ -24,10 +24,12 @@ export default function SearchPage({
   const observerRef = useRef(null);
   const [downloadingIds, setDownloadingIds] = useState({});
   const [downloadedIds, setDownloadedIds] = useState(() => new Set(getDownloadedTracks().map(t => t.id)));
+  const [dlNotice, setDlNotice] = useState(null);
 
   const handleDownload = async (e, track) => {
     e.stopPropagation();
-    if (!track.previewUrl || track.previewUrl.startsWith('youtube:') || track.previewUrl.startsWith('/api/')) return;
+    if (downloadingIds[track.id] !== undefined) return;
+    setDlNotice(null);
     setDownloadingIds(prev => ({ ...prev, [track.id]: 0 }));
     await downloadTrack(
       track,
@@ -35,15 +37,18 @@ export default function SearchPage({
       () => {
         setDownloadingIds(prev => { const n = { ...prev }; delete n[track.id]; return n; });
         setDownloadedIds(prev => new Set([...prev, track.id]));
+        setDlNotice(`Saved "${track.title}" for offline play!`);
+        setTimeout(() => setDlNotice(null), 3000);
       },
       (err) => {
-        console.warn(err);
         setDownloadingIds(prev => { const n = { ...prev }; delete n[track.id]; return n; });
+        setDlNotice(err || 'Download failed.');
+        setTimeout(() => setDlNotice(null), 3500);
       }
     );
   };
 
-  const isDownloadable = (track) => track?.previewUrl && !track.previewUrl.startsWith('youtube:') && !track.previewUrl.startsWith('/api/');
+  const isDownloadable = (track) => Boolean(track?.id);
 
   // Fetch categories for the default Browse All view
   useEffect(() => {
@@ -144,6 +149,11 @@ export default function SearchPage({
         <section className="search-results-section">
           {/* Filter Chips Bar */}
           <div className="filter-chips-row">
+            {dlNotice && (
+              <div style={{ width: '100%', padding: '8px 12px', borderRadius: 8, background: 'rgba(255, 85, 0, 0.16)', border: '1px solid #ff5500', color: '#fff', fontSize: '0.82rem', marginBottom: 4 }}>
+                {dlNotice}
+              </div>
+            )}
             <button
               className={`filter-chip ${filterType === 'all' ? 'active' : ''}`}
               onClick={() => setFilterType('all')}
@@ -221,6 +231,19 @@ export default function SearchPage({
                         )}
                       </button>
 
+                      <button
+                        className="top-result-add-pl-btn"
+                        style={{ right: onOpenAddToPlaylist ? 56 : 16, color: downloadedIds.has(topResult.id) ? '#ff5500' : undefined }}
+                        onClick={(e) => handleDownload(e, topResult)}
+                        title="Download Offline"
+                      >
+                        {downloadedIds.has(topResult.id)
+                          ? <CheckCircle size={20} />
+                          : downloadingIds[topResult.id] !== undefined
+                            ? <span style={{ fontSize: 11, fontWeight: 700 }}>{downloadingIds[topResult.id]}%</span>
+                            : <Download size={20} />}
+                      </button>
+
                       {onOpenAddToPlaylist && (
                         <button
                           className="top-result-add-pl-btn"
@@ -241,7 +264,7 @@ export default function SearchPage({
                 <div className="songs-list-column">
                   <h3 className="sub-heading">Songs</h3>
                   <div className="songs-tracklist">
-                    {songResults.slice(0, 5).map((track, idx) => {
+                    {songResults.slice(0, 12).map((track, idx) => {
                       const isCurrent = currentTrack?.id === track.id;
                       const isLiked = likedTrackIds.includes(track.id);
 
@@ -331,11 +354,11 @@ export default function SearchPage({
               </div>
 
               {/* Grid of Remaining Results */}
-              {songResults.length > 5 && (
+              {songResults.length > 12 && (
                 <div className="more-results-section">
                   <h3 className="sub-heading">More matches</h3>
                   <div className="cards-grid">
-                    {songResults.slice(5).map(item => {
+                    {songResults.slice(12).map(item => {
                       const isCurrent = currentTrack?.id === item.id;
                       return (
                         <div

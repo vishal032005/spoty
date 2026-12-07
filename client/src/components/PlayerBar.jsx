@@ -77,7 +77,7 @@ export default function PlayerBar({
   const progressPercent = duration ? (currentTime / duration) * 100 : 0;
   const isLiked = currentTrack && likedTrackIds.includes(currentTrack.id);
   const isDownloaded = currentTrack && downloadedIds.has(currentTrack.id);
-  const canDownload = currentTrack?.previewUrl && !currentTrack.previewUrl.startsWith('youtube:') && !currentTrack.previewUrl.startsWith('/api/');
+  const canDownload = Boolean(currentTrack?.id);
 
   const handleDownloadCurrent = async (e) => {
     e?.stopPropagation();
@@ -143,10 +143,10 @@ export default function PlayerBar({
             </button>
             {canDownload && (
               <button
-                className="player-like-btn"
+                className="player-like-btn player-desktop-only-btn"
                 onClick={handleDownloadCurrent}
                 title={isDownloaded ? 'Saved Offline' : 'Download Offline'}
-                style={{ color: isDownloaded ? '#1ed760' : downloadProgress !== undefined ? '#f39c12' : undefined }}
+                style={{ color: isDownloaded ? '#ff5500' : downloadProgress !== undefined ? '#f39c12' : undefined }}
               >
                 {isDownloaded ? (
                   <CheckCircle size={17} />
@@ -159,7 +159,7 @@ export default function PlayerBar({
             )}
             {onOpenAddToPlaylist && (
               <button
-                className="player-like-btn"
+                className="player-like-btn player-desktop-only-btn"
                 onClick={(e) => { e.stopPropagation(); onOpenAddToPlaylist(currentTrack); }}
                 title="Add to Playlist"
               >
@@ -226,7 +226,7 @@ export default function PlayerBar({
       <div className="player-right">
         {onOpenEqualizer && (
           <button
-            className={`player-extra-btn ${eqSettings?.enabled ? 'active-control' : ''}`}
+            className={`player-extra-btn player-desktop-only-btn ${eqSettings?.enabled ? 'active-control' : ''}`}
             onClick={onOpenEqualizer}
             title="Audio Equalizer"
           >
@@ -235,7 +235,7 @@ export default function PlayerBar({
         )}
 
         <button
-          className={`player-extra-btn ${isQueueOpen ? 'active-control' : ''}`}
+          className={`player-extra-btn player-desktop-only-btn ${isQueueOpen ? 'active-control' : ''}`}
           onClick={onToggleQueue}
           title="Play Queue"
         >
@@ -243,7 +243,7 @@ export default function PlayerBar({
         </button>
 
         <button
-          className={`player-extra-btn ${isLyricsOpen ? 'active-control' : ''}`}
+          className={`player-extra-btn player-desktop-only-btn ${isLyricsOpen ? 'active-control' : ''}`}
           onClick={onToggleLyrics}
           title="Lyrics"
         >
