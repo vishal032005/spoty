@@ -20,6 +20,7 @@ export default function HomePage({ onSelectMood }) {
   const [loadingFeed, setLoadingFeed] = useState(true);
   const [downloadingIds, setDownloadingIds] = useState({});
   const [downloadedIds, setDownloadedIds] = useState(() => new Set(getDownloadedTracks().map(t => t.id)));
+  const [dlNotice, setDlNotice] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +38,7 @@ export default function HomePage({ onSelectMood }) {
   const handleDownload = async (e, track) => {
     e.stopPropagation();
     if (downloadingIds[track.id] !== undefined) return;
+    setDlNotice(null);
     setDownloadingIds(prev => ({ ...prev, [track.id]: 0 }));
     await downloadTrack(
       track,
@@ -44,9 +46,13 @@ export default function HomePage({ onSelectMood }) {
       () => {
         setDownloadingIds(prev => { const n = { ...prev }; delete n[track.id]; return n; });
         setDownloadedIds(prev => new Set([...prev, track.id]));
+        setDlNotice(`Saved "${track.title}" to Downloads!`);
+        setTimeout(() => setDlNotice(null), 3000);
       },
-      () => {
+      (err) => {
         setDownloadingIds(prev => { const n = { ...prev }; delete n[track.id]; return n; });
+        setDlNotice(err || 'Download failed.');
+        setTimeout(() => setDlNotice(null), 3500);
       }
     );
   };
@@ -87,6 +93,12 @@ export default function HomePage({ onSelectMood }) {
           <h2 className="home-section-title" style={{ margin: 0 }}>Trending Stream</h2>
           <span className="sc-feed-badge">320kbps Full</span>
         </div>
+
+        {dlNotice && (
+          <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(255, 85, 0, 0.16)', border: '1px solid #ff5500', color: '#fff', fontSize: '0.82rem', marginBottom: 10 }}>
+            {dlNotice}
+          </div>
+        )}
 
         {loadingFeed ? (
           <div className="sc-feed-loading">

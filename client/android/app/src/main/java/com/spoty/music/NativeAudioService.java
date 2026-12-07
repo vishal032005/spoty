@@ -31,6 +31,8 @@ import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import java.io.File;
@@ -57,6 +59,7 @@ public class NativeAudioService extends MediaSessionService {
 
     private ExoPlayer exoPlayer;
     private MediaSession mediaSession;
+    private DataSource.Factory upstreamDataSourceFactory;
     private CacheDataSource.Factory cacheDataSourceFactory;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService preloadExecutor = Executors.newSingleThreadExecutor();
@@ -112,13 +115,13 @@ public class NativeAudioService extends MediaSessionService {
             .setConnectTimeoutMs(10000)
             .setReadTimeoutMs(15000);
 
-        DataSource.Factory upstreamFactory = new DefaultDataSource.Factory(this, httpFactory);
+        upstreamDataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
         StandaloneDatabaseProvider dbProvider = new StandaloneDatabaseProvider(this);
         SimpleCache cache = getOrCreateCache(getApplicationContext(), dbProvider);
 
         cacheDataSourceFactory = new CacheDataSource.Factory()
             .setCache(cache)
-            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
@@ -232,6 +235,14 @@ public class NativeAudioService extends MediaSessionService {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        DefaultMediaNotificationProvider notificationProvider =
+            new DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId("spoty_media3_playback")
+                .setChannelName(R.string.app_name)
+                .build();
+        notificationProvider.setSmallIcon(android.R.drawable.ic_media_play);
+        setMediaNotificationProvider(notificationProvider);
+
         mediaSession = new MediaSession.Builder(this, forwardingPlayer)
             .setSessionActivity(sessionActivity)
             .build();
@@ -300,7 +311,11 @@ public class NativeAudioService extends MediaSessionService {
                 .setMediaMetadata(metaBuilder.build())
                 .build();
 
-            exoPlayer.setMediaItem(item);
+            if (url.startsWith("file:") || url.startsWith("content:")) {
+                exoPlayer.setMediaSource(new ProgressiveMediaSource.Factory(upstreamDataSourceFactory).createMediaSource(item));
+            } else {
+                exoPlayer.setMediaItem(item);
+            }
             if (startPosMs > 0) {
                 exoPlayer.seekTo(startPosMs);
             }
