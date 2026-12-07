@@ -1,5 +1,5 @@
 import React from 'react';
-import { Heart, Play, Pause, Music } from 'lucide-react';
+import { Heart, Play, Pause } from 'lucide-react';
 import { useAudio } from '../context/AudioContext';
 
 export default function LikedSongsPage({ likedTracks }) {
@@ -8,48 +8,68 @@ export default function LikedSongsPage({ likedTracks }) {
   if (!likedTracks || likedTracks.length === 0) {
     return (
       <div className="liked-empty-state">
-        <Heart size={64} className="liked-empty-icon" />
+        <Heart size={56} className="liked-empty-icon" />
         <h2>Songs you like will appear here</h2>
-        <p>Save songs by clicking the heart icon while browsing.</p>
+        <p>Tap the heart icon on any track while browsing.</p>
       </div>
     );
   }
 
   return (
-    <div className="liked-songs-page">
-      <div className="liked-header" style={{ background: 'linear-gradient(135deg, #6c4ab6, #1a1a2e)' }}>
-        <Heart size={80} fill="#1ed760" color="#1ed760" />
-        <div>
-          <p className="liked-playlist-label">Playlist</p>
-          <h1 className="liked-title">Liked Songs</h1>
-          <p className="liked-count">{likedTracks.length} song{likedTracks.length !== 1 ? 's' : ''}</p>
+    <div className="sc-home-page">
+      <div className="sc-hero-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="sc-brand-pill">
+            <Heart size={14} fill="#ff5500" color="#ff5500" />
+            <span>LIKED TRACKS</span>
+          </div>
+          <h1 className="home-greeting" style={{ marginBottom: 4 }}>Liked Songs</h1>
+          <p className="home-subtext">
+            {likedTracks.length} song{likedTracks.length !== 1 ? 's' : ''} in your favorites
+          </p>
         </div>
+
+        <button
+          className="sc-dl-play-all-btn"
+          onClick={() => playTrack(likedTracks[0], likedTracks)}
+          title="Play Liked Songs"
+        >
+          <Play size={22} fill="#fff" />
+        </button>
       </div>
-      <div className="liked-tracklist">
-        {likedTracks.map((track, idx) => {
+
+      <div className="sc-stream-feed">
+        {likedTracks.map((track) => {
           const isCurrent = currentTrack?.id === track.id;
           return (
             <div
               key={track.id}
-              className={`liked-row ${isCurrent ? 'active' : ''}`}
-              onClick={() => playTrack(track, likedTracks)}
+              className={`sc-stream-card ${isCurrent ? 'active' : ''}`}
+              onClick={() => isCurrent ? togglePlayPause() : playTrack(track, likedTracks)}
             >
-              <span className="liked-row-num">{isCurrent && isPlaying ? '▶' : idx + 1}</span>
-              <img src={track.image} alt={track.title} className="liked-row-art" />
-              <div className="liked-row-info">
-                <span className={`liked-row-title ${isCurrent ? 'text-accent' : ''}`}>{track.title}</span>
-                <span className="liked-row-artist">{track.subtitle}</span>
+              <div className="sc-card-top">
+                <div className="sc-card-art-wrap">
+                  <img src={track.image} alt={track.title} className="sc-card-art" />
+                  <button
+                    className="sc-card-play-overlay"
+                    onClick={e => {
+                      e.stopPropagation();
+                      isCurrent ? togglePlayPause() : playTrack(track, likedTracks);
+                    }}
+                  >
+                    {isCurrent && isPlaying ? <Pause size={18} fill="#fff" /> : <Play size={18} fill="#fff" />}
+                  </button>
+                </div>
+
+                <div className="sc-card-meta">
+                  <div className={`sc-card-title ${isCurrent ? 'sc-accent' : ''}`}>{track.title}</div>
+                  <div className="sc-card-artist">{track.subtitle}</div>
+                </div>
+
+                <div className="sc-card-actions">
+                  <Heart size={18} fill="#ff5500" color="#ff5500" />
+                </div>
               </div>
-              <span className="liked-row-tag">{track.tag}</span>
-              <button
-                className="liked-row-play"
-                onClick={e => {
-                  e.stopPropagation();
-                  isCurrent ? togglePlayPause() : playTrack(track, likedTracks);
-                }}
-              >
-                {isCurrent && isPlaying ? <Pause size={16} /> : <Play size={16} />}
-              </button>
             </div>
           );
         })}

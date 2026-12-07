@@ -235,84 +235,98 @@ export default function DownloadedSongsPage() {
   };
 
   const formatSize = (bytes) => {
-    if (!bytes) return '';
+    if (!bytes) return 'Offline';
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
   return (
-    <div className="liked-songs-page">
-      <div className="liked-songs-header" style={{ background: 'linear-gradient(135deg, #1a4a3a 0%, #121212 100%)' }}>
-        <div className="liked-header-icon" style={{ background: '#1ed760' }}>
-          <Download size={48} color="#000" />
-        </div>
-        <div className="liked-header-info">
-          <span className="liked-header-type">OFFLINE LIBRARY</span>
-          <h1 className="liked-header-title">Downloads</h1>
-          <p className="liked-header-sub">
-            {downloads.length} song{downloads.length !== 1 ? 's' : ''} saved locally on device &bull; Plays without internet
+    <div className="sc-home-page">
+      <div className="sc-hero-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="sc-brand-pill">
+            <HardDrive size={14} color="#ff5500" />
+            <span>OFFLINE LIBRARY</span>
+          </div>
+          <h1 className="home-greeting" style={{ marginBottom: 4 }}>Downloads</h1>
+          <p className="home-subtext">
+            {downloads.length} track{downloads.length !== 1 ? 's' : ''} saved on device &bull; Plays without internet
           </p>
         </div>
+
+        {downloads.length > 0 && (
+          <button
+            className="sc-dl-play-all-btn"
+            onClick={() => playTrack(downloads[0], downloads)}
+            title="Play All Offline"
+          >
+            <Play size={22} fill="#fff" />
+          </button>
+        )}
       </div>
 
-      <div className="liked-songs-list">
-        {downloads.length === 0 ? (
-          <div className="search-empty-state" style={{ padding: '60px 24px', textAlign: 'center' }}>
-            <WifiOff size={48} color="#535353" style={{ marginBottom: 16 }} />
-            <h3>No offline downloads yet</h3>
-            <p>Tap the <strong>⬇</strong> button on any song to save it directly on your phone for offline playback.</p>
-          </div>
-        ) : (
-          downloads.map((track, idx) => {
+      {downloads.length === 0 ? (
+        <div className="liked-empty-state">
+          <WifiOff size={56} className="liked-empty-icon" />
+          <h2>No offline downloads yet</h2>
+          <p>Tap the <strong>⬇</strong> button on any song card to save it locally on your device.</p>
+        </div>
+      ) : (
+        <div className="sc-stream-feed">
+          {downloads.map((track) => {
             const isCurrent = currentTrack?.id === track.id;
             return (
               <div
                 key={track.id}
-                className={`liked-track-row ${isCurrent ? 'active' : ''}`}
+                className={`sc-stream-card ${isCurrent ? 'active' : ''}`}
                 onClick={() => {
                   if (isCurrent) togglePlayPause();
                   else playTrack(track, downloads);
                 }}
               >
-                <div className="liked-row-index">
-                  <span className="track-number">{idx + 1}</span>
-                  <button
-                    className="row-play-btn"
-                    onClick={e => {
-                      e.stopPropagation();
-                      isCurrent ? togglePlayPause() : playTrack(track, downloads);
-                    }}
-                  >
-                    {isCurrent && isPlaying ? <Pause size={14} fill="#fff" /> : <Play size={14} fill="#fff" />}
-                  </button>
+                <div className="sc-card-top">
+                  <div className="sc-card-art-wrap">
+                    <img
+                      src={track.image}
+                      alt={track.title}
+                      className="sc-card-art"
+                      onError={e => { e.target.style.background = '#333'; }}
+                    />
+                    <button
+                      className="sc-card-play-overlay"
+                      onClick={e => {
+                        e.stopPropagation();
+                        isCurrent ? togglePlayPause() : playTrack(track, downloads);
+                      }}
+                    >
+                      {isCurrent && isPlaying ? <Pause size={18} fill="#fff" /> : <Play size={18} fill="#fff" />}
+                    </button>
+                  </div>
+
+                  <div className="sc-card-meta">
+                    <div className={`sc-card-title ${isCurrent ? 'sc-accent' : ''}`}>{track.title}</div>
+                    <div className="sc-card-artist">{track.subtitle}</div>
+                    <div className="sc-dl-submeta">
+                      <span className="sc-dl-pill">{formatSize(track.fileSize)}</span>
+                      <span>{formatTime(track.duration)}</span>
+                    </div>
+                  </div>
+
+                  <div className="sc-card-actions" onClick={e => e.stopPropagation()}>
+                    <button
+                      className="sc-action-btn"
+                      title="Delete offline file"
+                      onClick={() => handleDelete(track)}
+                      style={{ color: '#ff5252' }}
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </div>
                 </div>
-                <img
-                  src={track.image}
-                  alt={track.title}
-                  className="row-thumb"
-                  onError={e => { e.target.style.background = '#333'; }}
-                />
-                <div className="liked-row-info">
-                  <span className={`row-title ${isCurrent ? 'text-accent' : ''}`}>{track.title}</span>
-                  <span className="row-artist">{track.subtitle}</span>
-                </div>
-                <span className="row-tag-badge" style={{ color: '#1ed760', border: '1px solid #1ed760', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <HardDrive size={11} />
-                  {track.fileSize ? `Offline (${formatSize(track.fileSize)})` : 'Offline'}
-                </span>
-                <span className="row-duration">{formatTime(track.duration)}</span>
-                <button
-                  className="row-like-btn"
-                  title="Delete offline file"
-                  onClick={e => { e.stopPropagation(); handleDelete(track); }}
-                  style={{ color: '#ff4444' }}
-                >
-                  <Trash2 size={16} />
-                </button>
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }
