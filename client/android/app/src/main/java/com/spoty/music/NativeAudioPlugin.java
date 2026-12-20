@@ -1,9 +1,17 @@
 package com.spoty.music;
 
 import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.res.AssetFileDescriptor;
+import android.media.MediaScannerConnection;
 import android.media.audiofx.Equalizer;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import androidx.core.content.ContextCompat;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
@@ -14,12 +22,21 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.common.util.concurrent.ListenableFuture;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "NativeAudio")
 public class NativeAudioPlugin extends Plugin implements NativeAudioService.EventListener {
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController mediaController;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
 
     @Override
     public void load() {
@@ -282,8 +299,216 @@ public class NativeAudioPlugin extends Plugin implements NativeAudioService.Even
         notifyListeners("remoteControl", data);
     }
 
+    @PluginMethod
+    public void downloadToPublicMusic(PluginCall call) {
+        String urlStr = call.getString("url", "");
+        String rawFileName = call.getString("fileName", "spoty_track");
+        String title = call.getString("title", "Spoty Track");
+        String artist = call.getString("artist", "Spoty Music");
+        String trackId = call.getString("trackId", "");
+
+        if (urlStr == null || urlStr.isEmpty()) {
+            call.reject("Missing download URL");
+            return;
+        }
+
+        String cleanName = (rawFileName != null ? rawFileName : "spoty_track")
+            .replaceAll("[\\\\/:*?\"<>|]", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+        if (cleanName.isEmpty()) cleanName = "spoty_track_" + System.currentTimeMillis();
+        if (cleanName.length() > 80) cleanName = cleanName.substring(0, 80).trim();
+        final String displayName = cleanName + ".m4a";
+
+        downloadExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            Uri insertedUri = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestProperty("User-Agent", "SpotyMusic/2.0 (Android)");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                conn.connect();
+
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    call.reject("Download failed HTTP " + code);
+                    return;
+                }
+
+                long totalLength = conn.getContentLengthLong();
+                long downloadedBytes = 0;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = getContext().getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4");
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Spoty");
+                    values.put(MediaStore.Audio.Media.TITLE, title);
+                    values.put(MediaStore.Audio.Media.ARTIST, artist);
+                    values.put(MediaStore.Audio.Media.IS_MUSIC, 1);
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                    insertedUri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values);
+                    if (insertedUri == null) {
+                        call.reject("Could not create MediaStore audio entry");
+                        return;
+                    }
+
+                    try (InputStream in = conn.getInputStream();
+                         OutputStream out = resolver.openOutputStream(insertedUri)) {
+                        if (out == null) {
+                            resolver.delete(insertedUri, null, null);
+                            call.reject("Could not open output stream");
+                            return;
+                        }
+                        byte[] buf = new byte[16384];
+                        int len;
+                        long lastEmit = 0;
+                        while ((len = in.read(buf)) != -1) {
+                            out.write(buf, 0, len);
+                            downloadedBytes += len;
+                            long now = System.currentTimeMillis();
+                            if (totalLength > 0 && now - lastEmit > 120) {
+                                lastEmit = now;
+                                int pct = (int) Math.min(99, (downloadedBytes * 100L) / totalLength);
+                                JSObject prog = new JSObject();
+                                prog.put("trackId", trackId);
+                                prog.put("percent", pct);
+                                prog.put("bytes", downloadedBytes);
+                                prog.put("total", totalLength);
+                                notifyListeners("downloadProgress", prog);
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    if (downloadedBytes < 1024) {
+                        resolver.delete(insertedUri, null, null);
+                        call.reject("Downloaded audio file was empty");
+                        return;
+                    }
+
+                    ContentValues doneVals = new ContentValues();
+                    doneVals.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(insertedUri, doneVals, null, null);
+
+                    JSObject res = new JSObject();
+                    res.put("uri", insertedUri.toString());
+                    res.put("displayPath", "Music/Spoty/" + displayName);
+                    res.put("fileSize", downloadedBytes);
+                    call.resolve(res);
+                } else {
+                    File musicDir = new File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                        "Spoty"
+                    );
+                    if (!musicDir.exists()) {
+                        musicDir.mkdirs();
+                    }
+                    File outFile = new File(musicDir, displayName);
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(outFile)) {
+                        byte[] buf = new byte[16384];
+                        int len;
+                        long lastEmit = 0;
+                        while ((len = in.read(buf)) != -1) {
+                            out.write(buf, 0, len);
+                            downloadedBytes += len;
+                            long now = System.currentTimeMillis();
+                            if (totalLength > 0 && now - lastEmit > 120) {
+                                lastEmit = now;
+                                int pct = (int) Math.min(99, (downloadedBytes * 100L) / totalLength);
+                                JSObject prog = new JSObject();
+                                prog.put("trackId", trackId);
+                                prog.put("percent", pct);
+                                prog.put("bytes", downloadedBytes);
+                                prog.put("total", totalLength);
+                                notifyListeners("downloadProgress", prog);
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    if (downloadedBytes < 1024) {
+                        outFile.delete();
+                        call.reject("Downloaded audio file was empty");
+                        return;
+                    }
+
+                    MediaScannerConnection.scanFile(
+                        getContext(),
+                        new String[]{outFile.getAbsolutePath()},
+                        new String[]{"audio/mp4"},
+                        null
+                    );
+
+                    JSObject res = new JSObject();
+                    res.put("uri", Uri.fromFile(outFile).toString());
+                    res.put("displayPath", "Music/Spoty/" + displayName);
+                    res.put("fileSize", downloadedBytes);
+                    call.resolve(res);
+                }
+            } catch (Exception e) {
+                if (insertedUri != null) {
+                    try { getContext().getContentResolver().delete(insertedUri, null, null); } catch (Exception ignored) {}
+                }
+                call.reject("Download error: " + e.getMessage());
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void checkUriExists(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        JSObject res = new JSObject();
+        if (uriStr == null || uriStr.isEmpty()) {
+            res.put("exists", false);
+            call.resolve(res);
+            return;
+        }
+        try {
+            Uri uri = Uri.parse(uriStr);
+            if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+                File f = new File(uri.getPath());
+                res.put("exists", f.exists() && f.length() > 0);
+            } else {
+                try (AssetFileDescriptor afd = getContext().getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                    res.put("exists", afd != null);
+                }
+            }
+        } catch (Exception e) {
+            res.put("exists", false);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void deleteMediaUri(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        try {
+            if (uriStr != null && !uriStr.isEmpty()) {
+                Uri uri = Uri.parse(uriStr);
+                if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+                    new File(uri.getPath()).delete();
+                } else {
+                    getContext().getContentResolver().delete(uri, null, null);
+                }
+            }
+        } catch (Exception ignored) {}
+        call.resolve();
+    }
+
     @Override
     protected void handleOnDestroy() {
+        downloadExecutor.shutdownNow();
         NativeAudioService.setEventListener(null);
         if (controllerFuture != null) {
             MediaController.releaseFuture(controllerFuture);

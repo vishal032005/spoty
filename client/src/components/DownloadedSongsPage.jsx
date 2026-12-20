@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Play, Pause, Trash2, HardDrive, WifiOff } from 'lucide-react';
+import { Download, Play, Pause, Trash2, HardDrive, WifiOff, FolderOpen } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { useAudio } from '../context/AudioContext';
 import { API_BASE } from '../config';
 import { matchSmartAudioStream } from '../utils/saavnDecrypt';
+import { NativeAudio, isNativeAndroid } from '../utils/nativeAudio';
 
 const DOWNLOADS_KEY = 'spoty_downloaded_tracks';
 const WEB_CACHE_NAME = 'spoty-offline-audio-v1';
@@ -23,14 +24,20 @@ export async function resolveOfflinePlaybackUrl(track) {
   const existing = getDownloadedTracks().find(t => t.id === track.id);
   if (!existing) return null;
 
-  if (Capacitor.isNativePlatform() && existing.localPath) {
-    try {
-      await Filesystem.stat({ path: existing.localPath, directory: Directory.Data });
-      const uriRes = await Filesystem.getUri({ path: existing.localPath, directory: Directory.Data });
-      return uriRes.uri || existing.localUri || null;
-    } catch {
-      return null;
+  if (isNativeAndroid()) {
+    const uriToCheck = existing.contentUri || existing.localUri;
+    if (uriToCheck) {
+      const ok = await NativeAudio.checkUriExists(uriToCheck);
+      if (ok) return uriToCheck;
     }
+    if (existing.localPath) {
+      try {
+        await Filesystem.stat({ path: existing.localPath, directory: Directory.Data });
+        const uriRes = await Filesystem.getUri({ path: existing.localPath, directory: Directory.Data });
+        return uriRes.uri || existing.localUri || null;
+      } catch {}
+    }
+    return null;
   }
 
   if ('caches' in window && existing.previewUrl) {
@@ -75,43 +82,37 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
     }
   }
 
-  const safeId = (track.id || `trk_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const relativePath = `offline_tracks/${safeId}.mp4`;
-
   try {
     onProgress?.(10);
 
-    if (Capacitor.isNativePlatform()) {
-      try {
-        await Filesystem.mkdir({ path: 'offline_tracks', directory: Directory.Data, recursive: true });
-      } catch {}
+    if (isNativeAndroid()) {
+      const safeFileTitle = (track.title || 'Spoty Track')
+        .replace(/[^\w\s\u0900-\u097F-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
       let listenerHandle = null;
+      let result = null;
       try {
-        listenerHandle = await Filesystem.addListener('progress', (prog) => {
-          if (prog.url === downloadUrl && prog.contentLength > 0) {
-            const pct = Math.min(99, Math.round((prog.bytes / prog.contentLength) * 100));
-            onProgress?.(pct);
+        listenerHandle = await NativeAudio.addListener('downloadProgress', (prog) => {
+          if (prog.trackId === track.id && typeof prog.percent === 'number') {
+            onProgress?.(prog.percent);
           }
         });
 
-        await Filesystem.downloadFile({
+        result = await NativeAudio.downloadToPublicMusic({
           url: downloadUrl,
-          path: relativePath,
-          directory: Directory.Data,
-          progress: true,
-          recursive: true
+          fileName: safeFileTitle || `spoty_${Date.now()}`,
+          title: track.title || 'Spoty Track',
+          artist: track.subtitle || 'Spoty Music',
+          trackId: track.id || ''
         });
       } finally {
         try { await listenerHandle?.remove(); } catch {}
       }
 
-      const uriRes = await Filesystem.getUri({ path: relativePath, directory: Directory.Data });
-      const statRes = await Filesystem.stat({ path: relativePath, directory: Directory.Data }).catch(() => ({ size: 0 }));
-
-      if (!statRes.size || statRes.size < 1024) {
-        try { await Filesystem.deleteFile({ path: relativePath, directory: Directory.Data }); } catch {}
-        throw new Error('Downloaded file was empty or blocked by server');
+      if (!result?.uri) {
+        throw new Error('Failed to save to phone Music storage');
       }
 
       const existing = getDownloadedTracks().filter(t => t.id !== track.id);
@@ -123,9 +124,10 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
         tag: isYT ? 'Offline 320kbps (Smart Match)' : track.tag,
         duration: track.duration,
         previewUrl: downloadUrl,
-        localPath: relativePath,
-        localUri: uriRes.uri,
-        fileSize: statRes.size || 0,
+        contentUri: result.uri,
+        localUri: result.uri,
+        displayPath: result.displayPath || `Music/Spoty/${safeFileTitle}.m4a`,
+        fileSize: result.fileSize || 0,
         offlineReady: true,
         downloadedAt: Date.now()
       };
@@ -168,7 +170,7 @@ export async function downloadTrack(track, onProgress, onDone, onError) {
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const safeTitle = (track.title || 'track').replace(/[^a-zA-Z0-9\u0900-\u097F\s\-_]/g, '').trim();
-    a.download = `${safeTitle || 'track'}.mp4`;
+    a.download = `${safeTitle || 'track'}.m4a`;
     a.href = blobUrl;
     document.body.appendChild(a);
     a.click();
@@ -211,10 +213,16 @@ export default function DownloadedSongsPage() {
   }, []);
 
   const handleDelete = async (track) => {
-    if (Capacitor.isNativePlatform() && track.localPath) {
-      try {
-        await Filesystem.deleteFile({ path: track.localPath, directory: Directory.Data });
-      } catch {}
+    if (isNativeAndroid()) {
+      const uriToDelete = track.contentUri || track.localUri;
+      if (uriToDelete) {
+        await NativeAudio.deleteMediaUri(uriToDelete);
+      }
+      if (track.localPath) {
+        try {
+          await Filesystem.deleteFile({ path: track.localPath, directory: Directory.Data });
+        } catch {}
+      }
     }
     if ('caches' in window && track.previewUrl) {
       try {
@@ -245,11 +253,11 @@ export default function DownloadedSongsPage() {
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="sc-brand-pill">
             <HardDrive size={14} color="#ff5500" />
-            <span>OFFLINE LIBRARY</span>
+            <span>PHONE STORAGE &bull; MUSIC/SPOTY</span>
           </div>
           <h1 className="home-greeting" style={{ marginBottom: 4 }}>Downloads</h1>
           <p className="home-subtext">
-            {downloads.length} track{downloads.length !== 1 ? 's' : ''} saved on device &bull; Plays without internet
+            {downloads.length} track{downloads.length !== 1 ? 's' : ''} saved in Music/Spoty &bull; Plays offline
           </p>
         </div>
 
@@ -268,7 +276,7 @@ export default function DownloadedSongsPage() {
         <div className="liked-empty-state">
           <WifiOff size={56} className="liked-empty-icon" />
           <h2>No offline downloads yet</h2>
-          <p>Tap the <strong>⬇</strong> button on any song card to save it locally on your device.</p>
+          <p>Tap the <strong>⬇</strong> button on any song card to save it directly to your phone&apos;s <strong>Music/Spoty</strong> folder.</p>
         </div>
       ) : (
         <div className="sc-stream-feed">
@@ -308,13 +316,19 @@ export default function DownloadedSongsPage() {
                     <div className="sc-dl-submeta">
                       <span className="sc-dl-pill">{formatSize(track.fileSize)}</span>
                       <span>{formatTime(track.duration)}</span>
+                      {track.displayPath && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <FolderOpen size={11} />
+                          Music/Spoty
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="sc-card-actions" onClick={e => e.stopPropagation()}>
                     <button
                       className="sc-action-btn"
-                      title="Delete offline file"
+                      title="Delete from phone storage"
                       onClick={() => handleDelete(track)}
                       style={{ color: '#ff5252' }}
                     >

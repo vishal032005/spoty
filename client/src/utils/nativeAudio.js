@@ -60,6 +60,25 @@ export const NativeAudio = {
     if (!isNativeAndroid()) return null;
     return await NativeAudioPlugin.getState();
   },
+  async downloadToPublicMusic(options) {
+    if (!isNativeAndroid()) return null;
+    return await NativeAudioPlugin.downloadToPublicMusic(options);
+  },
+  async checkUriExists(uri) {
+    if (!isNativeAndroid() || !uri) return false;
+    try {
+      const res = await NativeAudioPlugin.checkUriExists({ uri });
+      return Boolean(res?.exists);
+    } catch {
+      return false;
+    }
+  },
+  async deleteMediaUri(uri) {
+    if (!isNativeAndroid() || !uri) return;
+    try {
+      await NativeAudioPlugin.deleteMediaUri({ uri });
+    } catch {}
+  },
   addListener(eventName, cb) {
     if (!isNativeAndroid()) return { remove: () => {} };
     return NativeAudioPlugin.addListener(eventName, cb);
